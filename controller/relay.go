@@ -72,6 +72,12 @@ func geminiRelayHandler(c *gin.Context, info *relaycommon.RelayInfo) *types.NewA
 func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 	requestId := c.GetString(common.RequestIdKey)
+
+	// Prompt audit: capture the response and settle a full record (request,
+	// reply, usage) when the relay finishes. Installed first so it wraps all
+	// downstream writers; its deferred Finish runs last.
+	auditRecorder := model.StartPromptAudit(c, string(relayFormat))
+	defer auditRecorder.Finish()
 	//group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
 	//originalModel := common.GetContextKeyString(c, constant.ContextKeyOriginalModel)
 
@@ -154,6 +160,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 		return
 	}
+
+	// Keep the parsed request for the audit record settled at the end.
+	auditRecorder.SetRequest(request)
 
 	relayInfo, err = relaycommon.GenRelayInfo(c, relayFormat, request, ws)
 	if err != nil {

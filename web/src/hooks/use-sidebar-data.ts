@@ -21,6 +21,7 @@ import {
   Box,
   ClipboardList,
   CreditCard,
+  FileSearch,
   FileText,
   FlaskConical,
   Key,
@@ -98,6 +99,12 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             title: t('Audit Logs'),
             url: '/usage-logs/audit',
             icon: ClipboardList,
+          },
+          {
+            title: t('Prompt Audit'),
+            url: '/prompt-audit',
+            icon: FileSearch,
+            requiredRole: ROLE.ADMIN,
           },
           {
             title: t('Task Logs'),
