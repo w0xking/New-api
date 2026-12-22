@@ -68,6 +68,12 @@ function isTaskRecord(r: PromptAuditRecord): boolean {
   return r.format === 'task' || Boolean(r.task_id) || Boolean(r.result_url)
 }
 
+// Prefer the locally archived copy (signed URL that survives upstream link
+// expiry) and fall back to the upstream result URL.
+function playbackURL(r: PromptAuditRecord): string {
+  return r.local_media_url || r.result_url
+}
+
 // Prefer the real user question over tool/search result payloads. WorkBuddy and
 // similar agents wrap the user's text in <user_query>; tool rounds otherwise end
 // with long "# Search Results ..." messages that hide what the user actually sent.
@@ -468,17 +474,24 @@ export function PromptAuditPage() {
                       </div>
                     </td>
                     <td className='text-muted-foreground max-w-md p-2.5 truncate'>
-                      {r.result_url ? (
-                        <a
-                          href={r.result_url}
-                          target='_blank'
-                          rel='noreferrer'
-                          className='text-primary underline decoration-dotted underline-offset-2'
-                          title={r.result_url}
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          {t('View video')}
-                        </a>
+                      {playbackURL(r) ? (
+                        <span className='inline-flex items-center gap-1.5'>
+                          <a
+                            href={playbackURL(r)}
+                            target='_blank'
+                            rel='noreferrer'
+                            className='text-primary underline decoration-dotted underline-offset-2'
+                            title={playbackURL(r)}
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {t('View video')}
+                          </a>
+                          {r.local_media_url && (
+                            <Badge variant='secondary' className='shrink-0 text-[10px]'>
+                              {t('Saved locally')}
+                            </Badge>
+                          )}
+                        </span>
                       ) : (
                         r.reply_text?.slice(0, 160) || '-'
                       )}
@@ -583,26 +596,31 @@ export function PromptAuditPage() {
                   </TabsList>
                   {isTaskRecord(detail) && (
                     <TabsContent value='video' className='mt-3'>
-                      {detail.result_url ? (
+                      {playbackURL(detail) ? (
                         <div className='flex flex-col gap-3'>
                           <div className='overflow-hidden rounded-md border bg-black'>
                             <video
                               controls
                               preload='metadata'
-                              src={detail.result_url}
+                              src={playbackURL(detail)}
                               className='max-h-[55vh] w-full'
                             />
                           </div>
                           <div className='flex flex-wrap items-center gap-2 text-xs'>
                             <span className='text-muted-foreground'>{t('Video URL')}:</span>
                             <a
-                              href={detail.result_url}
+                              href={playbackURL(detail)}
                               target='_blank'
                               rel='noreferrer'
                               className='text-primary break-all underline decoration-dotted underline-offset-2'
                             >
-                              {detail.result_url}
+                              {playbackURL(detail)}
                             </a>
+                            {detail.local_media_url && (
+                              <Badge variant='secondary' className='text-[10px]'>
+                                {t('Saved locally')}
+                              </Badge>
+                            )}
                           </div>
                         </div>
                       ) : (

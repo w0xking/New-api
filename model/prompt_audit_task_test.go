@@ -102,3 +102,47 @@ func TestPromptAuditTaskBackfill(t *testing.T) {
 	// A task without an audit row must be a silent no-op.
 	UpdatePromptAuditTaskResult(&Task{TaskID: "task_unknown", Status: TaskStatusSuccess})
 }
+
+func TestPromptAuditMediaSaverCallback(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&PromptAudit{}, &Task{}))
+	previous := DB
+	DB = db
+	t.Cleanup(func() { DB = previous })
+
+	previousSaver := promptAuditMediaSaver
+	var calls []string
+	SetPromptAuditMediaSaver(func(taskID, sourceURL string) {
+		calls = append(calls, taskID+"|"+sourceURL)
+	})
+	t.Cleanup(func() { promptAuditMediaSaver = previousSaver })
+
+	row := PromptAudit{Format: promptAuditFormatTask, TaskId: "task_polled"}
+	require.NoError(t, DB.Create(&row).Error)
+	done := &Task{TaskID: "task_polled", Status: TaskStatusSuccess}
+	done.PrivateData.ResultURL = "https://cdn.example/polled.mp4"
+	UpdatePromptAuditTaskResult(done)
+	require.Equal(t, []string{"task_polled|https://cdn.example/polled.mp4"}, calls)
+
+	// Failure backfill must not trigger an archive download.
+	failed := &Task{TaskID: "task_polled", Status: TaskStatusFailure, FailReason: "failed"}
+	UpdatePromptAuditTaskResult(failed)
+	require.Len(t, calls, 1)
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/tasks/doubao",
+		strings.NewReader(`{"model":"doubao-seedance-1-5-pro-251215","prompt":"hi"}`))
+	rec := StartTaskPromptAudit(c)
+	rec.CaptureTaskRequest(c)
+	immediate := &Task{TaskID: "task_immediate", Status: TaskStatusSuccess}
+	immediate.PrivateData.ResultURL = "https://cdn.example/immediate.mp4"
+	rec.SetTask(immediate)
+	rec.Finish()
+	require.Equal(t, []string{
+		"task_polled|https://cdn.example/polled.mp4",
+		"task_immediate|https://cdn.example/immediate.mp4",
+	}, calls)
+}

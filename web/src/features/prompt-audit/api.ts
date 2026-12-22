@@ -21,6 +21,7 @@ export interface PromptAuditRecord {
   reply_text: string
   task_id: string
   result_url: string
+  local_media_url: string
 }
 
 export interface PromptAuditParams {

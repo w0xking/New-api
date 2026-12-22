@@ -108,6 +108,10 @@ Agent 联网任务会产生多轮调用：
 |---|---|---|
 | `PROMPT_AUDIT_ENABLED` | 开启 | 设为 `false`/`0` 可关闭审计而无需重新编译 |
 | `PROMPT_AUDIT_MAX_BYTES` | `524288` | 单条记录中 request/response/reply 的字节上限 |
+| `PROMPT_AUDIT_SAVE_MEDIA` | 开启 | 成功后自动下载视频到本地；设 `false`/`0` 关闭 |
+| `PROMPT_AUDIT_MEDIA_DIR` | SQLite 同目录 `prompt-audit-media` | 本地视频归档目录 |
+| `PROMPT_AUDIT_MEDIA_MAX_MB` | `200` | 单个视频最大下载字节数（MB），超出放弃并保留上游链接 |
+| `PROMPT_AUDIT_MEDIA_TIMEOUT_SECONDS` | `300` | 单个视频下载超时秒数 |
 
 ---
 
@@ -170,11 +174,15 @@ python audit-analyze.py export out.csv # 导出
 | 3 | 数据字段 | `prompt_audit` 表新增 `task_id`（带索引）与 `result_url` 两列，AutoMigrate 自动加列 |
 | 4 | 控制台展示 | 列表显示「视频任务」徽章、发送内容列显示提示词（兼容 `content` parts / `prompt` / `input` 等格式）、回复列提供「查看视频」直链；详情弹窗新增「视频预览」标签，内置 `<video controls>` 播放器与完整链接 |
 | 5 | 导出 | CSV 导出新增 `task_id`、`result_url` 字段（默认勾选） |
+| 6 | 自动转存 | 任务成功且审计行存在时，后台自动把视频下载到 `PROMPT_AUDIT_MEDIA_DIR`（默认 SQLite 同目录 `prompt-audit-media`）；列表接口为已转存视频生成 6 小时有效的签名播放地址 `local_media_url`，前端优先用它预览/打开并显示「已存本地」徽章；未转存或已过期时自动回退上游 `result_url` |
+
+> 归档实现：`service/prompt_audit_media.go`（校验/下载/签名）、`controller/prompt_audit_media.go` + `router/prompt_audit_media_router.go`（`/prompt-audit-media/:task_id` 签名播放路由）、`model/prompt_audit.go`（`SetPromptAuditMediaSaver` 回调，轮询/即时终态完成都会触发）、`controller/prompt_audit.go`（返回 `local_media_url`）。
 
 ### 说明与限制
 
 - 覆盖 `/v1/tasks/:key`、`/v1/video/generations`、`/v1/videos/:id/remix` 及各厂商原生任务端点（Kling、Vidu、Hailuo、阿里 Wan、Seedance/Doubao、Sora、Veo、Jimeng 等）。
 - 仅 JSON 请求体原样留存；`multipart/form-data` 上传只记录摘要（类型与字节数），不会保存二进制。
-- 视频链接由上游返回（通常为带签名的临时地址，可能过期）；若任务返回的是网关代理地址 `/v1/videos/:id/content`，预览可能需要令牌鉴权，此时请复制链接加认证头访问。
+- 自动转存默认开启，单个视频上限 200MB、超时 300s（均可用环境变量调整）；下载失败、超出限制、或结果链接本身是网关代理地址（`/v1/videos/.../content`）时不会转存，继续显示上游链接（可能过期）。
+- 归档文件保存在本机磁盘；多实例/容器部署请把 `PROMPT_AUDIT_MEDIA_DIR` 指向共享持久卷，否则播放请求落到另一实例会回退上游链接。目前无自动清理，需自行按保留策略清理目录。
 - 通过 OpenAI Responses 桥接（`/v1/responses` background）创建的任务，其外层请求已由对话审计记录，但终态视频链接暂不回填到该行。
 - 内容特性：视频任务审计只记录**请求与结果链接**；若需对提示词/参考图做事前拦截，请启用内置 `content-moderation` 请求插件；成品视频画面审核需另行接入视频审核服务。

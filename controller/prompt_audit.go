@@ -5,6 +5,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 
 	"github.com/gin-gonic/gin"
 )
@@ -43,6 +44,11 @@ func GetPromptAudits(c *gin.Context) {
 	if err != nil {
 		common.ApiError(c, err)
 		return
+	}
+	for _, row := range rows {
+		if row.TaskId != "" {
+			row.LocalMediaURL = service.PromptAuditMediaURL(row.TaskId)
+		}
 	}
 	page.SetItems(rows)
 	page.SetTotal(int(total))

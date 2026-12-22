@@ -41,6 +41,42 @@ type PromptAudit struct {
 	// task relay; ResultUrl is backfilled when polling reaches a terminal state.
 	TaskId    string `json:"task_id" gorm:"index;default:''"`
 	ResultUrl string `json:"result_url" gorm:"type:text"`
+	// LocalMediaURL is derived at query time: a short-lived signed URL for the
+	// automatically archived copy of the generated media, or empty when the
+	// archive is missing or disabled. It is not persisted.
+	LocalMediaURL string `json:"local_media_url" gorm:"-"`
+}
+
+// promptAuditMediaSaver is installed by the service package. It downloads the
+// generated media of a successful async task into local storage so the audit
+// preview keeps working after the upstream signed URL expires.
+var promptAuditMediaSaver func(taskID, sourceURL string)
+
+// SetPromptAuditMediaSaver wires the media archiver without importing service
+// from model (service imports model).
+func SetPromptAuditMediaSaver(fn func(taskID, sourceURL string)) {
+	promptAuditMediaSaver = fn
+}
+
+func triggerPromptAuditMediaSave(taskID, sourceURL string) {
+	if promptAuditMediaSaver != nil && taskID != "" && sourceURL != "" {
+		promptAuditMediaSaver(taskID, sourceURL)
+	}
+}
+
+// PromptAuditTaskExists reports whether an audit row was recorded for taskID.
+// The media archiver skips tasks that were never audited.
+func PromptAuditTaskExists(taskID string) bool {
+	if taskID == "" {
+		return false
+	}
+	var count int64
+	if err := DB.Model(&PromptAudit{}).
+		Where("task_id = ? AND format = ?", taskID, promptAuditFormatTask).
+		Count(&count).Error; err != nil {
+		return false
+	}
+	return count > 0
 }
 
 func (PromptAudit) TableName() string {
@@ -440,9 +476,14 @@ func (r *PromptAuditRecorder) Finish() {
 
 	if r.syncWrite {
 		insertPromptAudit(&row)
-		return
+	} else {
+		go insertPromptAudit(&row)
 	}
-	go insertPromptAudit(&row)
+	if row.Format == promptAuditFormatTask && row.TaskId != "" && row.ResultUrl != "" {
+		// Archive immediately-terminal tasks; asynchronous ones are archived
+		// when polling backfills their final URL.
+		triggerPromptAuditMediaSave(row.TaskId, row.ResultUrl)
+	}
 }
 
 func insertPromptAudit(row *PromptAudit) {
@@ -465,9 +506,11 @@ func UpdatePromptAuditTaskResult(task *Task) {
 	}
 	updates := map[string]any{}
 	reply := ""
+	sourceURL := ""
 	switch task.Status {
 	case TaskStatusSuccess:
 		url := task.GetResultURL()
+		sourceURL = url
 		updates["result_url"] = url
 		reply = "[视频生成完成]"
 		if url != "" {
@@ -486,6 +529,10 @@ func UpdatePromptAuditTaskResult(task *Task) {
 		Where("task_id = ? AND format = ?", task.TaskID, promptAuditFormatTask).
 		Updates(updates).Error; err != nil {
 		common.SysError(common.LogText("prompt audit: task result update failed: %s", err.Error()))
+		return
+	}
+	if task.Status == TaskStatusSuccess && sourceURL != "" {
+		triggerPromptAuditMediaSave(task.TaskID, sourceURL)
 	}
 }
 
