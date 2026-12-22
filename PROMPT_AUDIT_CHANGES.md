@@ -154,3 +154,27 @@ python audit-analyze.py show 7          # 查看某条完整上下文
 python audit-analyze.py stats          # 统计（模型/用户/日期分布）
 python audit-analyze.py export out.csv # 导出
 ```
+
+---
+
+## 八、视频任务审计（Seedance 等异步生成模型）
+
+> 2026-12-22 新增：把异步任务（视频/音乐生成）纳入同一套审计，可按账号回溯「谁提交了什么提示词、用了什么模型、最终生成了什么视频」。
+
+### 工作方式
+
+| # | 环节 | 实现 |
+|---|---|---|
+| 1 | 提交录制 | `controller/relay.go` 的 `RelayTask()` 开头安装 `StartTaskPromptAudit` + `CaptureTaskRequest`，提交成功后 `SetTask(outcome.Task)`；`Finish()` 同步写入审计行（format=`task`，记录完整请求体、提交响应、task_id） |
+| 2 | 结果回填 | 轮询到达终态时由 `service/task_polling.go` 调用 `model.UpdatePromptAuditTaskResult(task)`，回填 `result_url`（成片链接）或失败原因；覆盖正常完成、上游失败、超时清理、批量失败等路径 |
+| 3 | 数据字段 | `prompt_audit` 表新增 `task_id`（带索引）与 `result_url` 两列，AutoMigrate 自动加列 |
+| 4 | 控制台展示 | 列表显示「视频任务」徽章、发送内容列显示提示词（兼容 `content` parts / `prompt` / `input` 等格式）、回复列提供「查看视频」直链；详情弹窗新增「视频预览」标签，内置 `<video controls>` 播放器与完整链接 |
+| 5 | 导出 | CSV 导出新增 `task_id`、`result_url` 字段（默认勾选） |
+
+### 说明与限制
+
+- 覆盖 `/v1/tasks/:key`、`/v1/video/generations`、`/v1/videos/:id/remix` 及各厂商原生任务端点（Kling、Vidu、Hailuo、阿里 Wan、Seedance/Doubao、Sora、Veo、Jimeng 等）。
+- 仅 JSON 请求体原样留存；`multipart/form-data` 上传只记录摘要（类型与字节数），不会保存二进制。
+- 视频链接由上游返回（通常为带签名的临时地址，可能过期）；若任务返回的是网关代理地址 `/v1/videos/:id/content`，预览可能需要令牌鉴权，此时请复制链接加认证头访问。
+- 通过 OpenAI Responses 桥接（`/v1/responses` background）创建的任务，其外层请求已由对话审计记录，但终态视频链接暂不回填到该行。
+- 内容特性：视频任务审计只记录**请求与结果链接**；若需对提示词/参考图做事前拦截，请启用内置 `content-moderation` 请求插件；成品视频画面审核需另行接入视频审核服务。

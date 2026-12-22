@@ -19,6 +19,8 @@ export interface PromptAuditRecord {
   request_json: string
   response_json: string
   reply_text: string
+  task_id: string
+  result_url: string
 }
 
 export interface PromptAuditParams {

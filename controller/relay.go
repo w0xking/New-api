@@ -528,6 +528,12 @@ type taskSubmissionOutcome struct {
 }
 
 func RelayTask(c *gin.Context) {
+	// Prompt audit for async generation tasks: capture the submission request
+	// and response; the final media link is backfilled on task completion.
+	auditRecorder := model.StartTaskPromptAudit(c)
+	defer auditRecorder.Finish()
+	auditRecorder.CaptureTaskRequest(c)
+
 	var relayInfo *relaycommon.RelayInfo
 	var taskErr *taskdto.TaskError
 	// Registered first so that it runs last: the request plugins' report
@@ -563,6 +569,7 @@ func RelayTask(c *gin.Context) {
 		respondTaskSubmissionError(c, taskErr)
 		return
 	}
+	auditRecorder.SetTask(outcome.Task)
 	presentTaskSubmission(c, outcome)
 }
 

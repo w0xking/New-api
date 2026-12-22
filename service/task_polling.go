@@ -82,13 +82,14 @@ func reportFinalTask(task *model.Task) {
 func reportFailedTasks(tasks []*model.Task, reason string) {
 	now := time.Now().Unix()
 	for _, task := range tasks {
-		if task == nil || task.PrivateData.RequestPlugins == nil {
+		if task == nil {
 			continue
 		}
 		task.Status, task.Progress, task.FailReason = model.TaskStatusFailure, "100%", reason
 		if task.FinishTime == 0 {
 			task.FinishTime = now
 		}
+		model.UpdatePromptAuditTaskResult(task)
 		reportFinalTask(task)
 	}
 }
@@ -141,6 +142,7 @@ func sweepTimedOutTasks(ctx context.Context) {
 			RefundTaskQuota(ctx, task, reason)
 		}
 		reportFinalTask(task)
+		model.UpdatePromptAuditTaskResult(task)
 	}
 
 	if timedOutCount > 0 {
@@ -712,6 +714,7 @@ func finalizeTerminalTask(ctx context.Context, adaptor TaskPollingAdaptor, task 
 		RefundTaskQuota(ctx, task, task.FailReason)
 	}
 	reportFinalTask(task)
+	model.UpdatePromptAuditTaskResult(task)
 }
 
 // bulkFailedTasks are the tasks of upstream ids a bulk update failed.

@@ -7852,6 +7852,11 @@
     "Tool round no reply hint": "本轮模型只发起了工具调用（如联网搜索），没有正文回复；工具执行结果会作为下一轮请求记录。可切换到「响应报文」查看工具调用详情。",
     "Fields to export": "要导出的字段",
     "Select fields for CSV export": "选择要导出到 CSV 的字段",
+    "Video task": "视频任务",
+    "Video URL": "视频链接",
+    "Video preview": "视频预览",
+    "View video": "查看视频",
+    "Video pending hint": "视频生成完成后会自动回填链接，稍后刷新列表即可。",
     "Raw conversation": "原始对话"
   }
 }

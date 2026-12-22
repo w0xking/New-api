@@ -22,6 +22,52 @@ function prettyJSON(raw: string): string {
   }
 }
 
+// Join text parts of a task submission. Video/music models put the prompt in
+// different places: top-level prompt, OpenAI-style content parts, or an input
+// object carrying prompt/messages.
+function textFromValue(v: any): string {
+  if (typeof v === 'string') return v
+  if (Array.isArray(v)) {
+    return v
+      .map((item) => {
+        if (typeof item === 'string') return item
+        if (item && typeof item === 'object') {
+          if (typeof item.text === 'string') return item.text
+          if (typeof item.content === 'string') return item.content
+        }
+        return ''
+      })
+      .filter(Boolean)
+      .join('\n')
+  }
+  if (v && typeof v === 'object') {
+    if (typeof v.prompt === 'string') return v.prompt
+    if (typeof v.text === 'string') return v.text
+    if (v.content !== undefined) return textFromValue(v.content)
+  }
+  return ''
+}
+
+function taskPrompt(raw: string): string {
+  try {
+    const obj = JSON.parse(raw)
+    const text =
+      textFromValue(obj?.content) ||
+      textFromValue(obj?.prompt) ||
+      textFromValue(obj?.input) ||
+      textFromValue(obj?.instances) ||
+      textFromValue(obj?.lyrics) ||
+      textFromValue(obj?.gpt_description_prompt)
+    return text.trim().slice(0, 160)
+  } catch {
+    return ''
+  }
+}
+
+function isTaskRecord(r: PromptAuditRecord): boolean {
+  return r.format === 'task' || Boolean(r.task_id) || Boolean(r.result_url)
+}
+
 // Prefer the real user question over tool/search result payloads. WorkBuddy and
 // similar agents wrap the user's text in <user_query>; tool rounds otherwise end
 // with long "# Search Results ..." messages that hide what the user actually sent.
@@ -50,6 +96,11 @@ function messagePreview(raw: string): string {
       // 3) Fallback: last message with reminders stripped.
       const last = textOf(msgs[msgs.length - 1])
       return last.replace(/<system-reminder[\s\S]*?<\/system-reminder>/g, '').trim().slice(0, 160)
+    }
+    // Task submissions (video/music): prompt may live in content parts.
+    if (obj?.content !== undefined || obj?.prompt !== undefined || obj?.input !== undefined) {
+      const promptText = taskPrompt(raw)
+      if (promptText) return promptText
     }
     return String(obj?.prompt ?? obj?.query ?? '').slice(0, 160)
   } catch {
@@ -161,6 +212,8 @@ const FIELD_OPTIONS = [
   { key: 'path', label: 'Path' },
   { key: 'format', label: 'Format' },
   { key: 'request_id', label: 'Request ID' },
+  { key: 'task_id', label: 'Task ID' },
+  { key: 'result_url', label: 'Video URL' },
   { key: 'reply_text', label: 'Reply' },
   { key: 'request_json', label: 'Request JSON' },
   { key: 'response_json', label: 'Response JSON' },
@@ -178,6 +231,8 @@ const DEFAULT_EXPORT_FIELDS: FieldKey[] = [
   'completion_tokens',
   'quota',
   'status',
+  'task_id',
+  'result_url',
   'reply_text',
 ]
 
@@ -390,7 +445,14 @@ export function PromptAuditPage() {
                       <div className='text-muted-foreground text-xs'>{r.token_name || '-'}</div>
                     </td>
                     <td className='p-2.5'>
-                      <Badge variant='secondary'>{r.model || '-'}</Badge>
+                      <div className='flex flex-wrap items-center gap-1'>
+                        <Badge variant='secondary'>{r.model || '-'}</Badge>
+                        {isTaskRecord(r) && (
+                          <Badge variant='outline' className='text-[10px]'>
+                            {t('Video task')}
+                          </Badge>
+                        )}
+                      </div>
                     </td>
                     <td className='p-2.5 font-mono text-xs whitespace-nowrap tabular-nums'>
                       {r.prompt_tokens}/{r.completion_tokens}
@@ -406,7 +468,20 @@ export function PromptAuditPage() {
                       </div>
                     </td>
                     <td className='text-muted-foreground max-w-md p-2.5 truncate'>
-                      {r.reply_text?.slice(0, 160) || '-'}
+                      {r.result_url ? (
+                        <a
+                          href={r.result_url}
+                          target='_blank'
+                          rel='noreferrer'
+                          className='text-primary underline decoration-dotted underline-offset-2'
+                          title={r.result_url}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {t('View video')}
+                        </a>
+                      ) : (
+                        r.reply_text?.slice(0, 160) || '-'
+                      )}
                     </td>
                     <td className='p-2.5'>
                       <Badge variant={r.status >= 200 && r.status < 300 ? 'default' : 'destructive'}>
@@ -467,6 +542,11 @@ export function PromptAuditPage() {
                       {t('Tool round')}
                     </Badge>
                   )}
+                  {isTaskRecord(detail) && (
+                    <Badge variant='outline' className='text-[10px]'>
+                      {t('Video task')}
+                    </Badge>
+                  )}
                   <h2 className='text-base font-semibold'>
                     {t('Log Details')} · {dayjs.unix(detail.created_at).format('YYYY-MM-DD HH:mm:ss')}
                   </h2>
@@ -488,15 +568,51 @@ export function PromptAuditPage() {
                 <MetaItem label={t('Status')} value={String(detail.status)} mono />
                 <MetaItem label={t('Format')} value={detail.format} />
                 <MetaItem label={t('Request ID')} value={detail.request_id} mono />
+                {detail.task_id && <MetaItem label={t('Task ID')} value={detail.task_id} mono />}
               </div>
               <div className='min-h-0 flex-1 overflow-auto px-5 py-4'>
-                <Tabs defaultValue='chat'>
+                <Tabs defaultValue={isTaskRecord(detail) ? 'video' : 'chat'}>
                   <TabsList>
+                    {isTaskRecord(detail) && (
+                      <TabsTrigger value='video'>{t('Video preview')}</TabsTrigger>
+                    )}
                     <TabsTrigger value='chat'>{t('Conversation')}</TabsTrigger>
                     <TabsTrigger value='request'>{t('Request JSON')}</TabsTrigger>
                     <TabsTrigger value='response'>{t('Response JSON')}</TabsTrigger>
                     <TabsTrigger value='reply'>{t('Reply')}</TabsTrigger>
                   </TabsList>
+                  {isTaskRecord(detail) && (
+                    <TabsContent value='video' className='mt-3'>
+                      {detail.result_url ? (
+                        <div className='flex flex-col gap-3'>
+                          <div className='overflow-hidden rounded-md border bg-black'>
+                            <video
+                              controls
+                              preload='metadata'
+                              src={detail.result_url}
+                              className='max-h-[55vh] w-full'
+                            />
+                          </div>
+                          <div className='flex flex-wrap items-center gap-2 text-xs'>
+                            <span className='text-muted-foreground'>{t('Video URL')}:</span>
+                            <a
+                              href={detail.result_url}
+                              target='_blank'
+                              rel='noreferrer'
+                              className='text-primary break-all underline decoration-dotted underline-offset-2'
+                            >
+                              {detail.result_url}
+                            </a>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className='bg-muted text-muted-foreground flex flex-col gap-1 rounded-md p-3 text-xs'>
+                          <span>{detail.reply_text || '-'}</span>
+                          {detail.task_id ? <span>{t('Video pending hint')}</span> : null}
+                        </div>
+                      )}
+                    </TabsContent>
+                  )}
                   <TabsContent value='chat' className='mt-3'>
                     <ChatMessages raw={detail.request_json} />
                   </TabsContent>

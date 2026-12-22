@@ -37,6 +37,10 @@ type PromptAudit struct {
 	RequestJson      string `json:"request_json" gorm:"type:text"`
 	ResponseJson     string `json:"response_json" gorm:"type:text"`
 	ReplyText        string `json:"reply_text" gorm:"type:text"`
+	// TaskId links an async generation task (video/music) submitted through the
+	// task relay; ResultUrl is backfilled when polling reaches a terminal state.
+	TaskId    string `json:"task_id" gorm:"index;default:''"`
+	ResultUrl string `json:"result_url" gorm:"type:text"`
 }
 
 func (PromptAudit) TableName() string {
@@ -254,17 +258,45 @@ func extractReplyText(body []byte) string {
 
 // PromptAuditRecorder captures one relay request from start to finish.
 type PromptAuditRecorder struct {
-	enabled bool
-	c       *gin.Context
-	format  string
-	writer  *promptAuditWriter
-	request any
+	enabled   bool
+	c         *gin.Context
+	format    string
+	writer    *promptAuditWriter
+	request   any
+	rawBody   string
+	taskID    string
+	taskState string
+	taskURL   string
+	taskErr   string
+	syncWrite bool
 }
+
+// promptAuditFormatTask mirrors types.RelayFormatTask ("task"): the async task
+// submission path (video/music generation). Kept as a literal so model does
+// not need to import the relay types package.
+const promptAuditFormatTask = "task"
 
 // StartPromptAudit installs the response capture. Call at the very start of
 // Relay, then defer recorder.Finish(); call SetRequest after the body parses.
 func StartPromptAudit(c *gin.Context, format string) *PromptAuditRecorder {
 	r := &PromptAuditRecorder{format: format}
+	if !promptAuditEnabled || c == nil {
+		return r
+	}
+	r.enabled = true
+	r.c = c
+	r.writer = &promptAuditWriter{ResponseWriter: c.Writer, max: promptAuditMaxBytes}
+	c.Writer = r.writer
+	return r
+}
+
+// StartTaskPromptAudit installs the response capture for an async task
+// submission. Call at the very start of RelayTask, defer Finish, then
+// CaptureTaskRequest and SetTask once the durable task exists. Task rows are
+// written synchronously so the polling pass can always find the row to
+// backfill the final video link.
+func StartTaskPromptAudit(c *gin.Context) *PromptAuditRecorder {
+	r := &PromptAuditRecorder{format: promptAuditFormatTask, syncWrite: true}
 	if !promptAuditEnabled || c == nil {
 		return r
 	}
@@ -281,6 +313,48 @@ func (r *PromptAuditRecorder) SetRequest(request any) {
 	}
 }
 
+// CaptureTaskRequest keeps the client's submission body (the prompt and video
+// parameters) for the audit row. Non-JSON bodies (uploads) are summarized
+// instead of stored verbatim.
+func (r *PromptAuditRecorder) CaptureTaskRequest(c *gin.Context) {
+	if !r.enabled || c == nil {
+		return
+	}
+	storage, err := common.GetBodyStorage(c)
+	if err != nil {
+		return
+	}
+	raw, err := storage.Bytes()
+	if err != nil || len(raw) == 0 {
+		return
+	}
+	if !json.Valid(raw) {
+		summary, _ := json.Marshal(map[string]any{
+			"_note":         "non-JSON request body not captured",
+			"content_type":  c.GetHeader("Content-Type"),
+			"content_bytes": len(raw),
+		})
+		r.rawBody = string(summary)
+		return
+	}
+	if len(raw) > promptAuditMaxBytes {
+		raw = raw[:promptAuditMaxBytes]
+	}
+	r.rawBody = string(raw)
+}
+
+// SetTask links the row to the durable task and snapshots its state so an
+// immediately finished task already carries its result.
+func (r *PromptAuditRecorder) SetTask(task *Task) {
+	if !r.enabled || task == nil {
+		return
+	}
+	r.taskID = task.TaskID
+	r.taskState = string(task.Status)
+	r.taskURL = task.GetResultURL()
+	r.taskErr = task.FailReason
+}
+
 // Finish settles one complete audit row after the handler wrote its response
 // and the billing layer published usage into the context.
 func (r *PromptAuditRecorder) Finish() {
@@ -289,8 +363,8 @@ func (r *PromptAuditRecorder) Finish() {
 	}
 	c := r.c
 
-	requestJSON := ""
-	if r.request != nil {
+	requestJSON := r.rawBody
+	if requestJSON == "" && r.request != nil {
 		if data, err := json.Marshal(r.request); err == nil {
 			if len(data) > promptAuditMaxBytes {
 				data = data[:promptAuditMaxBytes]
@@ -302,6 +376,28 @@ func (r *PromptAuditRecorder) Finish() {
 	reply := extractReplyText(r.writer.buf)
 	if len(reply) > promptAuditMaxBytes {
 		reply = reply[:promptAuditMaxBytes]
+	}
+
+	// Task rows: the raw submission response is only task metadata, so the
+	// readable reply is the task state. The final media link is backfilled by
+	// UpdatePromptAuditTaskResult when polling finishes.
+	resultURL := ""
+	if r.taskID != "" {
+		switch r.taskState {
+		case string(TaskStatusSuccess):
+			resultURL = r.taskURL
+			reply = "[视频生成完成]"
+			if resultURL != "" {
+				reply += " " + resultURL
+			}
+		case string(TaskStatusFailure):
+			reply = "[视频生成失败]"
+			if r.taskErr != "" {
+				reply += " " + r.taskErr
+			}
+		default:
+			reply = "[视频任务处理中] " + r.taskID
+		}
 	}
 
 	// Preserve the raw upstream response (SSE chunks or full JSON) so reasoning,
@@ -330,6 +426,8 @@ func (r *PromptAuditRecorder) Finish() {
 		RequestJson:  requestJSON,
 		ResponseJson: rawResponse,
 		ReplyText:    reply,
+		TaskId:       r.taskID,
+		ResultUrl:    resultURL,
 	}
 	if params, ok := common.GetContextKeyType[*RecordConsumeLogParams](c, constant.ContextKeyConsumeLog); ok && params != nil {
 		row.PromptTokens = params.PromptTokens
@@ -340,16 +438,55 @@ func (r *PromptAuditRecorder) Finish() {
 		}
 	}
 
-	go func() {
-		for attempt := 0; attempt < 3; attempt++ {
-			if err := DB.Create(&row).Error; err == nil {
-				return
-			} else if attempt == 2 {
-				common.SysError(common.LogText("prompt audit: insert failed: %s", err.Error()))
-			}
-			time.Sleep(time.Duration(attempt+1) * 50 * time.Millisecond)
+	if r.syncWrite {
+		insertPromptAudit(&row)
+		return
+	}
+	go insertPromptAudit(&row)
+}
+
+func insertPromptAudit(row *PromptAudit) {
+	for attempt := 0; attempt < 3; attempt++ {
+		if err := DB.Create(row).Error; err == nil {
+			return
+		} else if attempt == 2 {
+			common.SysError(common.LogText("prompt audit: insert failed: %s", err.Error()))
 		}
-	}()
+		time.Sleep(time.Duration(attempt+1) * 50 * time.Millisecond)
+	}
+}
+
+// UpdatePromptAuditTaskResult backfills the final state of an async task (the
+// generated media URL or the failure reason) into the audit row recorded when
+// the task was submitted. It is a no-op for tasks outside the audit path.
+func UpdatePromptAuditTaskResult(task *Task) {
+	if task == nil || task.TaskID == "" {
+		return
+	}
+	updates := map[string]any{}
+	reply := ""
+	switch task.Status {
+	case TaskStatusSuccess:
+		url := task.GetResultURL()
+		updates["result_url"] = url
+		reply = "[视频生成完成]"
+		if url != "" {
+			reply += " " + url
+		}
+	case TaskStatusFailure:
+		reply = "[视频生成失败]"
+		if task.FailReason != "" {
+			reply += " " + task.FailReason
+		}
+	default:
+		return
+	}
+	updates["reply_text"] = reply
+	if err := DB.Model(&PromptAudit{}).
+		Where("task_id = ? AND format = ?", task.TaskID, promptAuditFormatTask).
+		Updates(updates).Error; err != nil {
+		common.SysError(common.LogText("prompt audit: task result update failed: %s", err.Error()))
+	}
 }
 
 func extractModelName(data []byte) string {

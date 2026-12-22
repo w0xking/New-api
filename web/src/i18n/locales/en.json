@@ -7852,6 +7852,11 @@
     "Tool round no reply hint": "This turn only issued a tool call (e.g. web search) with no text reply. The tool result appears as the next request record. See 'Response JSON' for tool-call details.",
     "Fields to export": "Fields to export",
     "Select fields for CSV export": "Select fields for CSV export",
+    "Video task": "Video task",
+    "Video URL": "Video URL",
+    "Video preview": "Video preview",
+    "View video": "View video",
+    "Video pending hint": "The video link is filled in automatically once generation finishes; refresh the list later.",
     "Raw conversation": "Raw conversation"
   }
 }
