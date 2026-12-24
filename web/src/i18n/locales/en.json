@@ -7849,7 +7849,7 @@
     "Sent content": "Sent content",
     "Reply content": "Reply content",
     "Tool round": "Tool round",
-    "Tool round no reply hint": "This turn only issued a tool call (e.g. web search) with no text reply. The tool result appears as the next request record. See 'Response JSON' for tool-call details.",
+    "Tool round no reply hint": "This turn only issued a tool call (e.g. web search) with no text reply. The tool result appears as the next request record. See 'Tool calls' for details or 'Raw data → Response JSON' for the raw payload.",
     "Fields to export": "Fields to export",
     "Select fields for CSV export": "Select fields for CSV export",
     "Video task": "Video task",
@@ -7858,6 +7858,16 @@
     "View video": "View video",
     "Saved locally": "Saved locally",
     "Video pending hint": "The video link is filled in automatically once generation finishes; refresh the list later.",
-    "Raw conversation": "Raw conversation"
+    "Raw conversation": "Raw conversation",
+    "User question": "User question",
+    "Model reply": "Model reply",
+    "Tool calls": "Tool calls",
+    "Tool results in request": "Tool results in request",
+    "Available tools": "Available tools",
+    "No user question": "No user question detected",
+    "No system prompt": "No system prompt",
+    "No tool calls in this round": "No tool calls in this round",
+    "No text reply": "No text reply",
+    "Raw data": "Raw data"
   }
 }

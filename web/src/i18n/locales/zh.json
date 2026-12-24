@@ -7849,7 +7849,7 @@
     "Sent content": "发送内容",
     "Reply content": "回复内容",
     "Tool round": "工具调用轮",
-    "Tool round no reply hint": "本轮模型只发起了工具调用（如联网搜索），没有正文回复；工具执行结果会作为下一轮请求记录。可切换到「响应报文」查看工具调用详情。",
+    "Tool round no reply hint": "本轮模型只发起了工具调用（如联网搜索），没有正文回复；工具执行结果会作为下一轮请求记录。可在「工具调用」查看本次调用，或在「原始数据 → 响应 JSON」查看报文。",
     "Fields to export": "要导出的字段",
     "Select fields for CSV export": "选择要导出到 CSV 的字段",
     "Video task": "视频任务",
@@ -7858,6 +7858,16 @@
     "View video": "查看视频",
     "Saved locally": "已存本地",
     "Video pending hint": "视频生成完成后会自动回填链接，稍后刷新列表即可。",
-    "Raw conversation": "原始对话"
+    "Raw conversation": "原始对话",
+    "User question": "用户问题",
+    "Model reply": "模型回答",
+    "Tool calls": "工具调用",
+    "Tool results in request": "请求中的工具返回结果",
+    "Available tools": "可用工具",
+    "No user question": "未识别到用户问题",
+    "No system prompt": "无系统提示词",
+    "No tool calls in this round": "本轮无工具调用",
+    "No text reply": "无正文回复",
+    "Raw data": "原始数据"
   }
 }
